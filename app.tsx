@@ -223,7 +223,7 @@ function MachinePicker({
   const buttonLabel = isAllMode ? "All" : (selectedMachine?.name ?? machines[0]?.name ?? "Host");
 
   return (
-    <div ref={containerRef} className="relative min-w-0">
+    <div ref={containerRef} className="relative flex min-w-0 max-w-full">
       <button
         type="button"
         aria-haspopup="menu"
@@ -234,14 +234,9 @@ function MachinePicker({
             : `Showing machine: ${selectedMachine?.name ?? machines[0]?.name ?? ""}`
         }
         onClick={() => setOpen((prev) => !prev)}
-        className="flex h-6 max-w-28 items-center gap-1 rounded-md px-1.5 text-xs font-medium text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring"
+        className="flex h-6 min-w-0 max-w-full items-center overflow-hidden rounded-md px-1.5 text-[10px] leading-[14px] font-medium text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring"
       >
-        <span className="truncate">{buttonLabel}</span>
-        <BbIcon
-          name="ChevronDown"
-          aria-hidden="true"
-          className="size-3 shrink-0 opacity-70"
-        />
+        <span className="block min-w-0 flex-1 truncate">{buttonLabel}</span>
       </button>
 
       {open && (
@@ -522,7 +517,7 @@ function SidebarLimitsCard({ dismiss }: { dismiss(): void }) {
             }
             onClick={handleSelectAllTab}
             className={cn(
-              "relative flex h-6 shrink-0 items-center justify-center rounded-md px-2 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring",
+              "relative flex h-6 shrink-0 items-center justify-center rounded-md px-2 text-[10px] leading-[14px] font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring",
               selectedTab === ALL_TAB_ID
                 ? "bg-sidebar-accent text-sidebar-foreground"
                 : "text-muted-foreground hover:text-sidebar-foreground",
@@ -619,7 +614,7 @@ function SidebarLimitsCard({ dismiss }: { dismiss(): void }) {
         className="min-h-0 max-h-96 overflow-y-auto p-2.5"
       >
         {errorText && (
-          <div className="mb-2 flex items-center justify-between gap-2 rounded-md border border-warning/40 bg-warning/10 px-2 py-1.5 text-xs text-foreground">
+          <div className="mb-2 flex items-center justify-between gap-2 rounded-md border border-warning/40 bg-warning/10 px-2 py-1 text-[10px] leading-[14px] text-foreground">
             <span className="truncate">Couldn&apos;t refresh. {errorText}</span>
             <button
               type="button"
@@ -632,15 +627,15 @@ function SidebarLimitsCard({ dismiss }: { dismiss(): void }) {
         )}
 
         {loading && !snapshot ? (
-          <div className="space-y-2 py-1 text-xs text-muted-foreground">
+          <div className="py-1 text-[10px] leading-[14px] text-muted-foreground">
             Loading provider limits...
           </div>
         ) : providersToRender.length === 0 ? (
-          <div className="py-2 text-xs text-muted-foreground">
+          <div className="py-1.5 text-[10px] leading-[14px] text-muted-foreground">
             No visible limits. Adjust providers or quota rows in Settings.
           </div>
         ) : (
-          <div className="grid grid-cols-[max-content_minmax(2rem,1fr)_auto_auto] items-center gap-x-2 gap-y-2">
+          <div className="grid grid-cols-[max-content_minmax(0,1fr)_max-content_max-content] items-center gap-x-3 gap-y-2.5">
             {providersToRender.map((provider, providerIdx) => (
               <div
                 key={provider.providerId}
@@ -657,33 +652,34 @@ function SidebarLimitsCard({ dismiss }: { dismiss(): void }) {
                     >
                       <div
                         className={cn(
-                          "col-span-full flex min-w-0 items-center justify-between gap-2",
+                          "col-span-full flex h-5 min-w-0 items-center gap-1.5",
                           accIdx > 0 && "pt-1.5",
                         )}
                       >
-                        <div className="flex min-w-0 items-center gap-1.5">
-                          <ProviderGlyph
-                            provider={provider}
-                            tinted={true}
-                            className="size-3.5 shrink-0"
-                          />
-                          <span className="truncate text-xs font-medium text-sidebar-foreground">
-                            {account.displayAccountLabel}
-                          </span>
-                        </div>
+                        <ProviderGlyph
+                          provider={provider}
+                          tinted={true}
+                          className="size-3 shrink-0"
+                        />
+                        <span
+                          title={account.displayAccountLabel}
+                          className="min-w-0 flex-1 truncate text-[10px] leading-[14px] font-medium text-sidebar-foreground"
+                        >
+                          {account.displayAccountLabel}
+                        </span>
                         {obs.planLabel && (
-                          <span className="shrink-0 rounded-md border border-sidebar-border px-1.5 py-0.5 text-[11px] font-medium leading-none text-muted-foreground">
+                          <span className="shrink-0 rounded-sm bg-sidebar-border/60 px-1 py-0.5 text-[10px] leading-none text-muted-foreground">
                             {obs.planLabel}
                           </span>
                         )}
                       </div>
 
                       {obs.status !== "ok" ? (
-                        <div className="col-span-full text-xs text-muted-foreground">
+                        <div className="col-span-full text-[10px] leading-[14px] text-muted-foreground">
                           {formatUnavailableReason(obs)}
                         </div>
                       ) : account.visibleWindows.length === 0 ? (
-                        <div className="col-span-full text-xs text-muted-foreground">
+                        <div className="col-span-full text-[10px] leading-[14px] text-muted-foreground">
                           All quota lines hidden in Settings.
                         </div>
                       ) : (
@@ -697,28 +693,30 @@ function SidebarLimitsCard({ dismiss }: { dismiss(): void }) {
                             <div
                               key={win.key}
                               title={formatResetTooltip(win.resetsAt)}
-                              className="col-span-full grid grid-cols-subgrid items-center text-xs"
+                              className="col-span-full grid h-5 grid-cols-subgrid items-center text-[10px] leading-[14px]"
                             >
-                              <span className="whitespace-nowrap text-muted-foreground">
+                              <span className="max-w-24 truncate text-muted-foreground">
                                 {win.compactLabel}
                               </span>
                               <div
                                 aria-hidden="true"
-                                className="h-1.5 w-full min-w-8 overflow-hidden rounded-full bg-sidebar-border"
+                                className="h-1 min-w-0 overflow-hidden rounded-full bg-sidebar-border"
                               >
                                 <div
                                   className={cn(
                                     "h-full rounded-full transition-all",
                                     progressToneClass(win.usedPercent),
                                   )}
-                                  style={{ width: `${clamped}%` }}
+                                  style={{
+                                    width: `${Math.max(2, clamped)}%`,
+                                  }}
                                 />
                               </div>
-                              <span className="text-right font-medium tabular-nums text-sidebar-foreground">
+                              <span className="text-right tabular-nums text-sidebar-foreground">
                                 {clamped}%
                               </span>
                               <span className="min-w-8 text-right tabular-nums text-muted-foreground">
-                                {countdown ?? ""}
+                                {countdown ?? "—"}
                               </span>
                             </div>
                           );
