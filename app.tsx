@@ -42,6 +42,25 @@ interface SnapshotData {
   }>;
 }
 
+function ProviderLimitsFooterIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.9"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={cn("size-3.5", className)}
+    >
+      <path d="M12 14l3.5-3.5" />
+      <path d="M4.2 15.5a8.5 8.5 0 1 1 15.6 0" />
+      <path d="M6.5 19h11" />
+    </svg>
+  );
+}
+
 function AntigravityMark({ className }: { className?: string }) {
   return (
     <svg
@@ -196,9 +215,12 @@ function MachinePicker({
 
   if (machines.length === 0) return null;
 
-  const activeMachine =
-    machines.find((m) => m.id === activeMachineId) ?? machines[0];
-  const buttonLabel = showAllMachines ? "All" : (activeMachine?.name ?? "Host");
+  const selectedMachine =
+    activeMachineId !== null
+      ? machines.find((m) => m.id === activeMachineId) ?? machines[0]
+      : null;
+  const isAllMode = showAllMachines && activeMachineId === null;
+  const buttonLabel = isAllMode ? "All" : (selectedMachine?.name ?? machines[0]?.name ?? "Host");
 
   return (
     <div ref={containerRef} className="relative min-w-0">
@@ -207,12 +229,12 @@ function MachinePicker({
         aria-haspopup="menu"
         aria-expanded={open}
         title={
-          showAllMachines
-            ? "Aggregating all connected machines (choose priority host)"
-            : `Machine: ${activeMachine?.name ?? ""}`
+          isAllMode
+            ? "Showing all connected machines"
+            : `Showing machine: ${selectedMachine?.name ?? machines[0]?.name ?? ""}`
         }
         onClick={() => setOpen((prev) => !prev)}
-        className="flex h-6 max-w-24 items-center gap-1 rounded-md px-1.5 text-xs font-medium text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring"
+        className="flex h-6 max-w-28 items-center gap-1 rounded-md px-1.5 text-xs font-medium text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring"
       >
         <span className="truncate">{buttonLabel}</span>
         <BbIcon
@@ -225,13 +247,39 @@ function MachinePicker({
       {open && (
         <div
           role="menu"
-          className="absolute right-0 top-7 z-50 min-w-36 rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-md"
+          className="absolute right-0 top-7 z-50 min-w-40 rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-md"
         >
           <div className="px-2 py-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-            {showAllMachines ? "Priority host" : "Machine"}
+            Machine filter
           </div>
+          {showAllMachines && (
+            <>
+              <button
+                type="button"
+                role="menuitemradio"
+                aria-checked={isAllMode}
+                onClick={() => {
+                  onSelect(null);
+                  setOpen(false);
+                }}
+                className="flex w-full items-center justify-between gap-2 rounded-sm px-2 py-1.5 text-left text-xs hover:bg-state-hover hover:text-foreground"
+              >
+                <span className="truncate font-medium">All machines</span>
+                {isAllMode && (
+                  <BbIcon
+                    name="Check"
+                    aria-hidden="true"
+                    className="size-3.5 shrink-0"
+                  />
+                )}
+              </button>
+              <div className="my-1 h-px bg-border" />
+            </>
+          )}
           {machines.map((machine) => {
-            const selected = machine.id === activeMachine?.id;
+            const selected = isAllMode
+              ? false
+              : machine.id === (selectedMachine?.id ?? machines[0]?.id);
             return (
               <button
                 key={machine.id}
@@ -382,13 +430,17 @@ function SidebarLimitsCard({ dismiss }: { dismiss(): void }) {
 
     // Fallback when a provider is hidden in "All" or currently unavailable: show its
     // scoped accounts when the user explicitly clicks its icon tab in the header.
+    const activeHostFilter =
+      machineId ??
+      (!snapshot.preferences.showAllMachines
+        ? (snapshot.machines[0]?.id ?? null)
+        : null);
     const matchingObs = snapshot.allObservations.filter((obs) => {
       if (obs.providerId !== selectedTab) return false;
       if (
-        !snapshot.preferences.showAllMachines &&
-        machineId &&
+        activeHostFilter &&
         obs.hostId !== null &&
-        obs.hostId !== machineId
+        obs.hostId !== activeHostFilter
       ) {
         return false;
       }
@@ -415,7 +467,7 @@ function SidebarLimitsCard({ dismiss }: { dismiss(): void }) {
         displayAccountLabel:
           snapshot.preferences.includeMachineName &&
           obs.hostName &&
-          (snapshot.preferences.showAllMachines || displayList.length > 1)
+          (activeHostFilter === null || displayList.length > 1)
             ? obs.accountEmail
               ? `${obs.hostName} · ${obs.accountEmail}`
               : obs.hostName
@@ -437,6 +489,13 @@ function SidebarLimitsCard({ dismiss }: { dismiss(): void }) {
     void loadSnapshot({ force: false, targetMachineId: nextId });
   };
 
+  const handleSelectAllTab = () => {
+    setSelectedTab(ALL_TAB_ID);
+    if (snapshot?.preferences.showAllMachines && machineId !== null) {
+      handleSelectMachine(null);
+    }
+  };
+
   return (
     <div className="flex min-h-0 flex-col">
       <div
@@ -451,10 +510,17 @@ function SidebarLimitsCard({ dismiss }: { dismiss(): void }) {
           <button
             type="button"
             role="tab"
-            title="All enabled providers"
+            title={
+              snapshot?.preferences.showAllMachines
+                ? "Show all providers across all machines"
+                : "Show all providers for the selected machine"
+            }
             aria-label="All"
-            aria-selected={selectedTab === ALL_TAB_ID}
-            onClick={() => setSelectedTab(ALL_TAB_ID)}
+            aria-selected={
+              selectedTab === ALL_TAB_ID &&
+              (!snapshot?.preferences.showAllMachines || machineId === null)
+            }
+            onClick={handleSelectAllTab}
             className={cn(
               "relative flex h-6 shrink-0 items-center justify-center rounded-md px-2 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring",
               selectedTab === ALL_TAB_ID
@@ -943,6 +1009,11 @@ function SettingsPanel() {
 }
 
 export default definePluginApp((app) => {
+  app.experimental_icons.register({
+    name: "provider-limits-gauge",
+    component: ProviderLimitsFooterIcon,
+  });
+
   app.slots.experimental_providerIcon({
     providerKind: "agent",
     providerId: "Antigravity",
@@ -953,7 +1024,7 @@ export default definePluginApp((app) => {
     kind: "disclosure",
     id: "provider-limits",
     label: "Provider limits",
-    icon: "ChartColumn",
+    icon: "provider-limits-gauge",
     component: SidebarLimitsCard,
   });
 

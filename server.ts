@@ -696,10 +696,12 @@ export default async function plugin(bb: BbPluginApi) {
         readPreferences(),
         collectAllObservations(force),
       ]);
+      const effectiveMachineId = machineId ?? machines[0]?.id ?? null;
+      const effectiveShowAll = machineId ? false : prefs.showAllMachines;
       const scoped = selectObservationsForScope(
         observations,
-        machineId,
-        prefs.showAllMachines,
+        effectiveMachineId,
+        effectiveShowAll,
       );
       const { visibleProviders } = filterVisibleObservations(scoped, prefs);
       return {

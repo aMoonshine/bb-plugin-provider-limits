@@ -24,7 +24,7 @@
     "name": "Provider Limits",
     "description": "Monitor subscription quotas across all AI providers and connected machines in one customizable sidebar card. Aggregates accounts across every online BB machine or filters down to one host on demand. Reads Antigravity 5h and 7d Gemini and Claude/GPT quota windows alongside Codex, OpenCode, and other usage plugins. Lets you toggle individual providers, accounts, and quota rows from Settings.",
     "branding": {
-      "icon": "ChartColumn"
+      "icon": "./assets/provider-limits.svg"
     },
     "server": "./server.ts",
     "host": "./host.ts",
