@@ -383,100 +383,15 @@ function SidebarLimitsCard({ dismiss }: { dismiss(): void }) {
     void loadSnapshot({ force: false });
   });
 
-  // Top bar displays "All" plus every discovered provider so users can still inspect
-  // an individual provider on demand even if unavailable/hidden from "All".
-  const headerProviders = React.useMemo(() => {
-    if (!snapshot) return [];
-    const visibleById = new Map(
-      snapshot.visibleProviders.map((vp) => [vp.providerId, vp]),
-    );
-    const map = new Map<
-      string,
-      {
-        providerId: string;
-        providerName: string;
-        logoUrl: string | null;
-        icon: AccountObservation["icon"];
-        iconTint: AccountObservation["iconTint"];
-        tone: "critical" | "warning" | null;
-      }
-    >();
-    for (const obs of snapshot.allObservations) {
-      if (map.has(obs.providerId)) continue;
-      const visible = visibleById.get(obs.providerId);
-      map.set(obs.providerId, {
-        providerId: obs.providerId,
-        providerName: obs.providerName,
-        logoUrl: obs.logoUrl,
-        icon: obs.icon,
-        iconTint: obs.iconTint,
-        tone: visible ? toneForAccounts(visible.accounts) : null,
-      });
+  const visibleProviders = snapshot?.visibleProviders ?? [];
+  const activeProvider = visibleProviders.find((p) => p.providerId === selectedTab);
+  const providersToRender = activeProvider ? [activeProvider] : visibleProviders;
+
+  React.useEffect(() => {
+    if (snapshot && selectedTab !== ALL_TAB_ID && !activeProvider) {
+      setSelectedTab(ALL_TAB_ID);
     }
-    return [...map.values()];
-  }, [snapshot]);
-
-  const activeProvider = React.useMemo(() => {
-    if (selectedTab === ALL_TAB_ID || !snapshot) return null;
-    const fromVisible = snapshot.visibleProviders.find(
-      (p) => p.providerId === selectedTab,
-    );
-    if (fromVisible) return fromVisible;
-
-    // Fallback when a provider is hidden in "All" or currently unavailable: show its
-    // scoped accounts when the user explicitly clicks its icon tab in the header.
-    const activeHostFilter =
-      machineId ??
-      (!snapshot.preferences.showAllMachines
-        ? (snapshot.machines[0]?.id ?? null)
-        : null);
-    const matchingObs = snapshot.allObservations.filter((obs) => {
-      if (obs.providerId !== selectedTab) return false;
-      if (
-        activeHostFilter &&
-        obs.hostId !== null &&
-        obs.hostId !== activeHostFilter
-      ) {
-        return false;
-      }
-      return true;
-    });
-    if (matchingObs.length === 0) return null;
-
-    const first = matchingObs[0];
-    const hiddenWindows = new Set(snapshot.preferences.hiddenWindows);
-    const hiddenAccounts = new Set(snapshot.preferences.hiddenAccounts);
-    const filteredObs = matchingObs.filter(
-      (obs) => !hiddenAccounts.has(buildAccountToggleKey(obs)),
-    );
-    const displayList = filteredObs.length > 0 ? filteredObs : matchingObs;
-
-    return {
-      providerId: first.providerId,
-      providerName: first.providerName,
-      logoUrl: first.logoUrl,
-      icon: first.icon,
-      iconTint: first.iconTint,
-      accounts: displayList.map((obs) => ({
-        observation: obs,
-        displayAccountLabel:
-          snapshot.preferences.includeMachineName &&
-          obs.hostName &&
-          (activeHostFilter === null || displayList.length > 1)
-            ? obs.accountEmail
-              ? `${obs.hostName} · ${obs.accountEmail}`
-              : obs.hostName
-            : (obs.accountEmail ?? obs.accountLabel ?? obs.providerName),
-        visibleWindows: obs.windows.filter((w) => !hiddenWindows.has(w.key)),
-      })),
-    };
-  }, [machineId, selectedTab, snapshot]);
-
-  const providersToRender = React.useMemo(() => {
-    if (!snapshot) return [];
-    if (selectedTab === ALL_TAB_ID) return snapshot.visibleProviders;
-    return activeProvider ? [activeProvider] : [];
-  }, [activeProvider, selectedTab, snapshot]);
+  }, [snapshot, selectedTab, activeProvider]);
 
   const handleSelectMachine = (nextId: string | null) => {
     setMachineId(nextId);
@@ -511,14 +426,11 @@ function SidebarLimitsCard({ dismiss }: { dismiss(): void }) {
                 : "Show all providers for the selected machine"
             }
             aria-label="All"
-            aria-selected={
-              selectedTab === ALL_TAB_ID &&
-              (!snapshot?.preferences.showAllMachines || machineId === null)
-            }
+            aria-selected={!activeProvider}
             onClick={handleSelectAllTab}
             className={cn(
               "relative flex h-6 shrink-0 items-center justify-center rounded-md px-2 text-[10px] leading-[14px] font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring",
-              selectedTab === ALL_TAB_ID
+              !activeProvider
                 ? "bg-sidebar-accent text-sidebar-foreground"
                 : "text-muted-foreground hover:text-sidebar-foreground",
             )}
@@ -526,8 +438,9 @@ function SidebarLimitsCard({ dismiss }: { dismiss(): void }) {
             All
           </button>
 
-          {headerProviders.map((provider) => {
-            const selected = selectedTab === provider.providerId;
+          {visibleProviders.map((provider) => {
+            const selected = activeProvider === provider;
+            const tone = toneForAccounts(provider.accounts);
             return (
               <button
                 key={provider.providerId}
@@ -552,12 +465,12 @@ function SidebarLimitsCard({ dismiss }: { dismiss(): void }) {
                     !selected && "opacity-60 group-hover/tab:opacity-100",
                   )}
                 />
-                {provider.tone && !selected && selectedTab !== ALL_TAB_ID && (
+                {tone && !selected && activeProvider && (
                   <span
                     aria-hidden="true"
                     className={cn(
                       "absolute right-0.5 top-0.5 size-1.5 rounded-full ring-2 ring-sidebar",
-                      provider.tone === "critical"
+                      tone === "critical"
                         ? "bg-destructive"
                         : "bg-warning",
                     )}
@@ -920,7 +833,7 @@ function SettingsPanel() {
                       </span>
                     </div>
                     <span className="text-xs text-muted-foreground">
-                      {providerVisible ? "Shown in All" : "Hidden from All"}
+                      {providerVisible ? "Shown in card" : "Hidden from card"}
                     </span>
                   </label>
 
