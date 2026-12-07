@@ -23,3 +23,7 @@ bb plugin publish --check
 
 - Requires active local credentials on each connected host for the providers you want to monitor.
 - To avoid showing two usage cards in the sidebar footer, you can optionally disable BB's built-in **Provider usage** display plugin in Settings (leave your agent plugins enabled).
+
+## License
+
+MIT, see [LICENSE](LICENSE).
