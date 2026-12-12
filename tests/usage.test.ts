@@ -14,6 +14,7 @@ import {
   DEFAULT_PREFERENCES,
   filterVisibleObservations,
   normalizeExternalWindows,
+  reconcileAntigravityObservations,
   selectObservationsForScope,
   type AccountObservation,
 } from "../limits-model.ts";
@@ -327,4 +328,169 @@ test("filterVisibleObservations enforces hideUnavailable, per-provider, per-acco
   );
   assert.equal(includingUnavailable.visibleProviders.length, 1);
   assert.equal(includingUnavailable.visibleProviders[0].providerId, "acp-opencode");
+});
+
+test("reconcileAntigravityObservations deduplicates acp-antigravity across two machines while preserving email, plan, and logo", () => {
+  const acpBeast = makeObservation({
+    resourceKey: 'provider-acp::["host_beast","acp-antigravity"]',
+    providerId: "acp-antigravity",
+    providerName: "Antigravity",
+    logoUrl: "/api/v1/system/providers/acp-antigravity/logo?h=abc",
+    iconTint: { light: "#111", dark: "#eee" },
+    sourcePluginId: "provider-acp",
+    hostId: "host_beast",
+    hostName: "Beast",
+    accountKey: null,
+    accountEmail: null,
+    accountLabel: null,
+    planLabel: null,
+    windows: normalizeExternalWindows("acp-antigravity", [
+      { kind: "five-hour", id: "0:5h", label: "5h", usedPercent: 7.58, model: "Gemini" },
+    ]),
+  });
+  const acpServer = makeObservation({
+    resourceKey: 'provider-acp::["host_srv","acp-antigravity"]',
+    providerId: "acp-antigravity",
+    providerName: "Antigravity",
+    logoUrl: "/api/v1/system/providers/acp-antigravity/logo?h=abc",
+    iconTint: { light: "#111", dark: "#eee" },
+    sourcePluginId: "provider-acp",
+    hostId: "host_srv",
+    hostName: "vmi2771771",
+    accountKey: null,
+    accountEmail: null,
+    accountLabel: null,
+    planLabel: null,
+    windows: normalizeExternalWindows("acp-antigravity", [
+      { kind: "weekly", id: "0:7d", label: "7d", usedPercent: 33.4, model: "Gemini" },
+    ]),
+  });
+  const directBeast = makeObservation({
+    resourceKey: "provider-limits::host_beast",
+    providerId: "Antigravity",
+    providerName: "Antigravity",
+    logoUrl: null,
+    sourcePluginId: "provider-limits",
+    hostId: "host_beast",
+    hostName: "Beast",
+    accountKey: "ultra@example.com",
+    accountEmail: "ultra@example.com",
+    accountLabel: null,
+    planLabel: "Google AI Ultra",
+    windows: normalizeExternalWindows("Antigravity", [
+      { kind: "five-hour", id: "gemini-5h", label: "5h", usedPercent: 8, model: "Gemini" },
+    ]),
+  });
+  const directServer = makeObservation({
+    resourceKey: "provider-limits::host_srv",
+    providerId: "Antigravity",
+    providerName: "Antigravity",
+    logoUrl: null,
+    sourcePluginId: "provider-limits",
+    hostId: "host_srv",
+    hostName: "vmi2771771",
+    accountKey: "pro@example.com",
+    accountEmail: "pro@example.com",
+    accountLabel: null,
+    planLabel: "Google AI Pro · Trial",
+    windows: normalizeExternalWindows("Antigravity", [
+      { kind: "weekly", id: "gemini-weekly", label: "7d", usedPercent: 33, model: "Gemini" },
+    ]),
+  });
+  const codex = makeObservation({
+    providerId: "codex",
+    providerName: "Codex",
+    hostId: "host_srv",
+    hostName: "vmi2771771",
+  });
+
+  const reconciled = reconcileAntigravityObservations([
+    codex,
+    acpBeast,
+    acpServer,
+    directBeast,
+    directServer,
+  ]);
+  const scoped = selectObservationsForScope(reconciled, "host_beast", true);
+  const { visibleProviders } = filterVisibleObservations(scoped, DEFAULT_PREFERENCES);
+
+  assert.equal(visibleProviders.length, 2);
+  const ag = visibleProviders.find((p) => p.providerId === "Antigravity");
+  assert.ok(ag, "expected a single Antigravity provider group");
+  assert.equal(ag.logoUrl, "/api/v1/system/providers/acp-antigravity/logo?h=abc");
+  assert.equal(ag.accounts.length, 2);
+  assert.deepEqual(
+    ag.accounts.map((a) => ({
+      label: a.displayAccountLabel,
+      plan: a.observation.planLabel,
+      source: a.observation.sourcePluginId,
+    })),
+    [
+      { label: "Beast · ultra@example.com", plan: "Google AI Ultra", source: "provider-limits" },
+      { label: "vmi2771771 · pro@example.com", plan: "Google AI Pro · Trial", source: "provider-limits" },
+    ],
+  );
+});
+
+test("reconcileAntigravityObservations falls back to acp-antigravity per host when direct collector fails", () => {
+  const acpServer = makeObservation({
+    resourceKey: 'provider-acp::["host_srv","acp-antigravity"]',
+    providerId: "acp-antigravity",
+    providerName: "Antigravity",
+    logoUrl: "/api/v1/system/providers/acp-antigravity/logo?h=abc",
+    sourcePluginId: "provider-acp",
+    hostId: "host_srv",
+    hostName: "vmi2771771",
+    accountKey: null,
+    accountEmail: null,
+    accountLabel: null,
+    planLabel: null,
+    windows: normalizeExternalWindows("acp-antigravity", [
+      { kind: "weekly", id: "0:7d", label: "7d", usedPercent: 33.4, model: "Gemini" },
+    ]),
+  });
+  const directBeast = makeObservation({
+    resourceKey: "provider-limits::host_beast",
+    providerId: "Antigravity",
+    providerName: "Antigravity",
+    sourcePluginId: "provider-limits",
+    hostId: "host_beast",
+    hostName: "Beast",
+    accountKey: "ultra@example.com",
+    accountEmail: "ultra@example.com",
+    planLabel: "Google AI Ultra",
+    windows: normalizeExternalWindows("Antigravity", [
+      { kind: "five-hour", id: "gemini-5h", label: "5h", usedPercent: 8, model: "Gemini" },
+    ]),
+  });
+  const directServerFailed = makeObservation({
+    resourceKey: "provider-limits::host_srv",
+    providerId: "Antigravity",
+    providerName: "Antigravity",
+    sourcePluginId: "provider-limits",
+    hostId: "host_srv",
+    hostName: "vmi2771771",
+    accountKey: "host:host_srv",
+    accountEmail: null,
+    planLabel: null,
+    status: "error",
+    errorMessage: "token missing",
+    windows: [],
+  });
+
+  const reconciled = reconcileAntigravityObservations([
+    acpServer,
+    directBeast,
+    directServerFailed,
+  ]);
+  const { visibleProviders } = filterVisibleObservations(reconciled, DEFAULT_PREFERENCES);
+
+  assert.equal(visibleProviders.length, 1);
+  const ag = visibleProviders[0];
+  assert.equal(ag.providerId, "Antigravity");
+  assert.equal(ag.accounts.length, 2);
+  const srvAcc = ag.accounts.find((a) => a.observation.hostId === "host_srv");
+  assert.ok(srvAcc);
+  assert.equal(srvAcc.observation.sourcePluginId, "provider-acp");
+  assert.equal(srvAcc.visibleWindows[0]?.key, "Antigravity::weekly:gemini");
 });

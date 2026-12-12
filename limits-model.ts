@@ -155,6 +155,97 @@ export function normalizeExternalWindows(
   });
 }
 
+export const ANTIGRAVITY_CANONICAL_PROVIDER_ID = "Antigravity";
+
+export function isAntigravityProviderId(providerId: string): boolean {
+  const normalized = providerId.trim().toLowerCase();
+  return normalized === "antigravity" || normalized === "acp-antigravity";
+}
+
+function normalizeAntigravityObservation(
+  obs: AccountObservation,
+  fallbackLogoUrl: string | null,
+  fallbackIconTint: AccountObservation["iconTint"],
+): AccountObservation {
+  const logoUrl = obs.logoUrl ?? fallbackLogoUrl;
+  const iconTint = obs.iconTint ?? fallbackIconTint;
+  if (obs.providerId === ANTIGRAVITY_CANONICAL_PROVIDER_ID) {
+    return {
+      ...obs,
+      logoUrl,
+      iconTint,
+    };
+  }
+  return {
+    ...obs,
+    providerId: ANTIGRAVITY_CANONICAL_PROVIDER_ID,
+    providerName: "Antigravity",
+    logoUrl,
+    iconTint,
+    windows: obs.windows.map((w) => ({
+      ...w,
+      key: buildWindowKey(ANTIGRAVITY_CANONICAL_PROVIDER_ID, w),
+    })),
+  };
+}
+
+/**
+ * Reconcile Antigravity observations coming from both the built-in direct
+ * collector ("Antigravity") and BB's provider-acp ("acp-antigravity").
+ * Prefers the richer direct observation per host (keeps email + plan tier),
+ * falls back to provider-acp when direct collection fails, and shares catalog
+ * branding so only one Antigravity provider group is ever shown.
+ */
+export function reconcileAntigravityObservations(
+  observations: readonly AccountObservation[],
+): AccountObservation[] {
+  let sharedLogoUrl: string | null = null;
+  let sharedIconTint: AccountObservation["iconTint"] = null;
+  const antigravityByHost = new Map<string, AccountObservation[]>();
+  const nonAntigravity: AccountObservation[] = [];
+
+  for (const obs of observations) {
+    if (!isAntigravityProviderId(obs.providerId)) {
+      nonAntigravity.push(obs);
+      continue;
+    }
+    if (!sharedLogoUrl && obs.logoUrl) sharedLogoUrl = obs.logoUrl;
+    if (!sharedIconTint && obs.iconTint) sharedIconTint = obs.iconTint;
+    const hostKey = obs.hostId ?? obs.resourceKey;
+    const bucket = antigravityByHost.get(hostKey);
+    if (bucket) bucket.push(obs);
+    else antigravityByHost.set(hostKey, [obs]);
+  }
+
+  const reconciledAntigravity: AccountObservation[] = [];
+  for (const group of antigravityByHost.values()) {
+    const direct = group.find(
+      (o) =>
+        o.providerId === ANTIGRAVITY_CANONICAL_PROVIDER_ID &&
+        o.sourcePluginId !== "provider-acp",
+    );
+    const external = group.find((o) => o !== direct);
+
+    const hostLogoUrl = external?.logoUrl ?? direct?.logoUrl ?? sharedLogoUrl;
+    const hostIconTint = external?.iconTint ?? direct?.iconTint ?? sharedIconTint;
+
+    if (
+      direct &&
+      (direct.status === "ok" || !external || external.status !== "ok")
+    ) {
+      reconciledAntigravity.push(
+        normalizeAntigravityObservation(direct, hostLogoUrl, hostIconTint),
+      );
+    } else if (external) {
+      reconciledAntigravity.push(
+        normalizeAntigravityObservation(external, hostLogoUrl, hostIconTint),
+      );
+    }
+  }
+
+  return [...nonAntigravity, ...reconciledAntigravity];
+}
+
 /**
  * Select observations for either all connected machines (deduplicating identical
  * accounts per provider) or a single chosen host.

@@ -7,17 +7,20 @@ import { z } from "zod";
 import { usageHostContract, type HostUsageState } from "./contract.js";
 import {
   accountObservationSchema,
+  ANTIGRAVITY_CANONICAL_PROVIDER_ID,
   DEFAULT_PREFERENCES,
   filterVisibleObservations,
+  isAntigravityProviderId,
   normalizedWindowSchema,
   normalizeExternalWindows,
   preferencesSchema,
+  reconcileAntigravityObservations,
   selectObservationsForScope,
   type AccountObservation,
   type LimitsPreferences,
 } from "./limits-model.js";
 
-const ANTIGRAVITY_PROVIDER_ID = "Antigravity";
+const ANTIGRAVITY_PROVIDER_ID = ANTIGRAVITY_CANONICAL_PROVIDER_ID;
 const LIST_RESOURCES = "provider-usage.v1.listResources";
 const GET_RESOURCE = "provider-usage.v1.getResource";
 const PREFS_KV_KEY = "preferences";
@@ -395,40 +398,94 @@ export default async function plugin(bb: BbPluginApi) {
     );
 
     const observations: AccountObservation[] = [];
+    const acpAntigravityCatalog = providerCatalog.get("acp-antigravity");
 
-    // 1. Collect external provider-usage.v1 sources across all connected machines.
+    // 1. Built-in Antigravity quota collection on each connected host (direct Cloud Code API).
+    // Run in parallel with listing external sources so we can skip redundant
+    // provider-acp acp-antigravity fetches on hosts where direct collection succeeds.
     const resourceTasks: Array<{
       pluginId: string;
       resource: z.infer<typeof externalListResourcesOutputSchema>["resources"][number];
     }> = [];
 
-    await runBatched(externalSources, 4, async (source) => {
-      try {
-        const listed = await bb.sdk.plugins.callRpc({
-          pluginId: source.pluginId,
-          method: LIST_RESOURCES,
-          input: {},
-          outputSchema: externalListResourcesOutputSchema,
-          signal: AbortSignal.timeout(EXTERNAL_RPC_TIMEOUT_MS),
-        });
-        for (const res of listed.resources) {
-          if (
-            res.scope.kind === "host" &&
-            !connectedHostIds.has(res.scope.hostId)
-          ) {
-            continue;
+    const [antigravityResults] = await Promise.all([
+      runBatched(
+        connectedHosts,
+        4,
+        async (host): Promise<AccountObservation> => {
+          const obs = await readAntigravityForHost(host.id, force);
+          const state = obs.state;
+          const rawEmail = state.status === "ok" ? state.accountEmail : null;
+          return {
+            resourceKey: `${bb.pluginId}::${host.id}`,
+            providerId: ANTIGRAVITY_PROVIDER_ID,
+            providerName: "Antigravity",
+            logoUrl: acpAntigravityCatalog?.logoUrl ?? null,
+            icon: null,
+            iconTint: acpAntigravityCatalog?.strings?.iconTint ?? null,
+            sourcePluginId: bb.pluginId,
+            hostId: host.id,
+            hostName: host.name,
+            accountKey: rawEmail ?? `host:${host.id}`,
+            accountEmail: rawEmail,
+            accountLabel: null,
+            planLabel: state.status === "ok" ? state.planLabel : null,
+            status: state.status,
+            errorMessage: state.status === "error" ? state.message : null,
+            observedAt: obs.observedAt,
+            windows:
+              state.status === "ok"
+                ? normalizeExternalWindows(ANTIGRAVITY_PROVIDER_ID, state.windows)
+                : [],
+          };
+        },
+      ),
+      runBatched(externalSources, 4, async (source) => {
+        try {
+          const listed = await bb.sdk.plugins.callRpc({
+            pluginId: source.pluginId,
+            method: LIST_RESOURCES,
+            input: {},
+            outputSchema: externalListResourcesOutputSchema,
+            signal: AbortSignal.timeout(EXTERNAL_RPC_TIMEOUT_MS),
+          });
+          for (const res of listed.resources) {
+            if (
+              res.scope.kind === "host" &&
+              !connectedHostIds.has(res.scope.hostId)
+            ) {
+              continue;
+            }
+            resourceTasks.push({ pluginId: source.pluginId, resource: res });
           }
-          resourceTasks.push({ pluginId: source.pluginId, resource: res });
+        } catch (cause) {
+          bb.log.debug(
+            `Could not list usage resources from ${source.pluginId}: ${String(cause)}`,
+          );
         }
-      } catch (cause) {
-        bb.log.debug(
-          `Could not list usage resources from ${source.pluginId}: ${String(cause)}`,
-        );
+      }),
+    ]);
+
+    const okDirectAntigravityHosts = new Set(
+      antigravityResults
+        .filter((o) => o.status === "ok" && o.hostId !== null)
+        .map((o) => o.hostId as string),
+    );
+
+    const filteredResourceTasks = resourceTasks.filter(({ resource }) => {
+      if (
+        isAntigravityProviderId(resource.providerId) &&
+        resource.scope.kind === "host" &&
+        okDirectAntigravityHosts.has(resource.scope.hostId)
+      ) {
+        return false;
       }
+      return true;
     });
 
+    // 2. Collect external provider-usage.v1 sources across all connected machines.
     const externalResults = await runBatched(
-      resourceTasks,
+      filteredResourceTasks,
       4,
       async ({ pluginId, resource }) => {
         const cacheKey = `${pluginId}::${resource.id}`;
@@ -542,46 +599,21 @@ export default async function plugin(bb: BbPluginApi) {
       if (obs) observations.push(obs);
     }
 
-    // 2. Built-in Antigravity quota collection on each connected host (direct Cloud Code API).
-    const antigravityResults = await runBatched(
-      connectedHosts,
-      4,
-      async (host): Promise<AccountObservation> => {
-        const obs = await readAntigravityForHost(host.id, force);
-        const state = obs.state;
-        const rawEmail = state.status === "ok" ? state.accountEmail : null;
-        return {
-          resourceKey: `${bb.pluginId}::${host.id}`,
-          providerId: ANTIGRAVITY_PROVIDER_ID,
-          providerName: "Antigravity",
-          logoUrl: null,
-          icon: null,
-          iconTint: null,
-          sourcePluginId: bb.pluginId,
-          hostId: host.id,
-          hostName: host.name,
-          accountKey: rawEmail ?? `host:${host.id}`,
-          accountEmail: rawEmail,
-          accountLabel: null,
-          planLabel: state.status === "ok" ? state.planLabel : null,
-          status: state.status,
-          errorMessage: state.status === "error" ? state.message : null,
-          observedAt: obs.observedAt,
-          windows:
-            state.status === "ok"
-              ? normalizeExternalWindows(ANTIGRAVITY_PROVIDER_ID, state.windows)
-              : [],
-        };
-      },
-    );
-
     observations.push(...antigravityResults);
+
+    const reconciledObservations = reconcileAntigravityObservations(observations);
 
     // Sort providers consistently by BB's catalog order, keeping Antigravity cleanly grouped.
     const catalogOrder = new Map(allProviders.map((p, idx) => [p.id, idx]));
-    observations.sort((a, b) => {
-      const idxA = catalogOrder.get(a.providerId) ?? Number.MAX_SAFE_INTEGER;
-      const idxB = catalogOrder.get(b.providerId) ?? Number.MAX_SAFE_INTEGER;
+    const getCatalogIndex = (providerId: string): number =>
+      catalogOrder.get(providerId) ??
+      (providerId === ANTIGRAVITY_PROVIDER_ID
+        ? catalogOrder.get("acp-antigravity")
+        : undefined) ??
+      Number.MAX_SAFE_INTEGER;
+    reconciledObservations.sort((a, b) => {
+      const idxA = getCatalogIndex(a.providerId);
+      const idxB = getCatalogIndex(b.providerId);
       if (idxA !== idxB) return idxA - idxB;
       return a.providerName.localeCompare(b.providerName);
     });
@@ -592,7 +624,7 @@ export default async function plugin(bb: BbPluginApi) {
         name: h.name,
         status: h.status,
       })),
-      observations,
+      observations: reconciledObservations,
     };
   }
 

@@ -1,6 +1,6 @@
 {
   "name": "bb-plugin-provider-limits",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "license": "MIT",
   "type": "module",
   "description": "Monitor subscription quotas across all AI providers and connected BB machines.",
